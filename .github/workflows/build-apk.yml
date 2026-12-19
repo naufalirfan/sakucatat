@@ -83,8 +83,8 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          GRADLE_FILE: android/app/build.gradle
         run: |
-          GRADLE_FILE="android/app/build.gradle"
           if [ ! -f "$GRADLE_FILE" ]; then
             echo "build.gradle tidak ditemukan"
             exit 1
@@ -122,8 +122,6 @@ jobs:
 
           print('Signing config injected successfully')
           PYEOF
-        env:
-          GRADLE_FILE: android/app/build.gradle
 
       - name: Decode release keystore
         if: steps.check_secrets.outputs.has_signing == 'true'
