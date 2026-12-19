@@ -1,0 +1,8 @@
+node_modules/
+android/
+dist/
+.vercel/
+.next/
+*.apk
+*.aab
+.DS_Store
