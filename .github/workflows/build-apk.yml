@@ -56,7 +56,7 @@ jobs:
       - name: Configure Gradle Maven Central mirror
         run: |
           mkdir -p ~/.gradle/init.d
-          cat << 'EOF' > ~/.gradle/init.d/mirror.gradle
+          cat > ~/.gradle/init.d/mirror.gradle << 'EOF'
           gradle.projectsLoaded {
             rootProject.allprojects {
               buildscript {
@@ -75,83 +75,31 @@ jobs:
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --stacktrace
+          ./gradlew assembleDebug
 
       - name: Decode release keystore
         if: steps.check_secrets.outputs.has_signing == 'true'
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          echo "$KEYSTORE_BASE64" | base64 -d > android/app/sakucatat-release.keystore
-          # Tulis keystore.properties yang akan dibaca build.gradle
-          cat > android/keystore.properties << EOF
-          storeFile=sakucatat-release.keystore
-          storePassword=${KEYSTORE_PASSWORD}
-          keyAlias=${KEY_ALIAS}
-          keyPassword=${KEY_PASSWORD}
-          EOF
-          echo "Keystore decoded and properties written"
-
-      - name: Inject signing config into build.gradle
-        if: steps.check_secrets.outputs.has_signing == 'true'
-        run: |
-          GRADLE_FILE="android/app/build.gradle"
-          # Tambahkan pembacaan keystore.properties dan signingConfigs di awal android { block
-          python3 - << 'PYEOF'
-          import re
-
-          gradle_file = "android/app/build.gradle"
-          with open(gradle_file, 'r') as f:
-              content = f.read()
-
-          # Tambahkan keystore.properties reader di atas android {
-          props_reader = """
-          def keystorePropertiesFile = rootProject.file("keystore.properties")
-          def keystoreProperties = new Properties()
-          if (keystorePropertiesFile.exists()) {
-              keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
-          }
-          """
-          if 'keystorePropertiesFile' not in content:
-              content = props_reader + content
-
-          # Tambahkan signingConfigs block di dalam android { sebelum buildTypes {
-          signing_block = """
-              signingConfigs {
-                  release {
-                      storeFile file(keystoreProperties['storeFile'])
-                      storePassword keystoreProperties['storePassword']
-                      keyAlias keystoreProperties['keyAlias']
-                      keyPassword keystoreProperties['keyPassword']
-                  }
-              }
-          """
-          if 'signingConfigs' not in content:
-              content = content.replace('    buildTypes {', signing_block + '    buildTypes {')
-
-          # Tambahkan signingConfig di dalam release buildType
-          if 'signingConfig signingConfigs.release' not in content:
-              content = re.sub(
-                  r'(release \{)',
-                  r'\1\n            signingConfig signingConfigs.release',
-                  content, count=1
-              )
-
-          with open(gradle_file, 'w') as f:
-              f.write(content)
-
-          print('Signing config injected successfully')
-          PYEOF
+          echo "$KEYSTORE_BASE64" | base64 -d > $GITHUB_WORKSPACE/release.keystore
+          echo "Keystore decoded: $(wc -c < $GITHUB_WORKSPACE/release.keystore) bytes"
 
       - name: Build Release APK & AAB
         if: steps.check_secrets.outputs.has_signing == 'true'
         working-directory: android
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/release.keystore
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleRelease bundleRelease --stacktrace
+          ./gradlew assembleRelease bundleRelease \
+            -Pandroid.injected.signing.store.file="$KEYSTORE_PATH" \
+            -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
+            -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+            -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
@@ -179,25 +127,32 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Create GitHub Release with APK
+      - name: Create GitHub Release
         if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="v$(date +'%Y%m%d-%H%M%S')"
-          APK_PATH=$(find android/app/build/outputs/apk -name "*.apk" | head -1)
+          # Ambil release APK jika ada, fallback ke debug
+          APK_PATH=$(find android/app/build/outputs/apk/release -name "*.apk" 2>/dev/null | head -1)
+          if [ -z "$APK_PATH" ]; then
+            APK_PATH=$(find android/app/build/outputs/apk/debug -name "*.apk" 2>/dev/null | head -1)
+            LABEL="(debug)"
+          else
+            LABEL="(release)"
+          fi
           if [ -z "$APK_PATH" ]; then
             echo "Tidak ada APK ditemukan, skip release"
             exit 0
           fi
           gh release create "$TAG" "$APK_PATH" \
-            --title "SakuCatat $TAG" \
+            --title "SakuCatat $TAG $LABEL" \
             --notes "Build otomatis dari GitHub Actions.
 
-          **Cara pasang:**
-          1. Download file APK di bawah
-          2. Buka di HP Android (izinkan instalasi dari sumber tidak dikenal)
-          3. Selesai
+**Cara pasang:**
+1. Download file APK di bawah
+2. Buka di HP Android (izinkan instalasi dari sumber tidak dikenal)
+3. Selesai
 
-          Build: $(date -u +'%Y-%m-%d %H:%M UTC')" \
+Build: $(date -u +'%Y-%m-%d %H:%M UTC')" \
             --prerelease || true
