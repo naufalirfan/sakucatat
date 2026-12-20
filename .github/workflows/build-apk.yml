@@ -65,9 +65,9 @@ jobs:
           sed -i -E 's/targetSdkVersion[[:space:]]*=[[:space:]]*[0-9]+/targetSdkVersion = 36/g' android/variables.gradle 2>/dev/null || true
           # Also override defaultConfig minSdkVersion directly in android/app/build.gradle
           sed -i -E 's/minSdk[[:space:]]+[0-9]+/minSdk 24/g' android/app/build.gradle 2>/dev/null || true
-          # Bump versionCode to 4 and versionName to 1.0.3
-          sed -i -E 's/versionCode[[:space:]]+[0-9]+/versionCode 4/g' android/app/build.gradle
-          sed -i -E 's/versionName[[:space:]]+"[^"]+"/versionName "1.0.3"/g' android/app/build.gradle
+          # Bump versionCode to 5 and versionName to 1.0.4
+          sed -i -E 's/versionCode[[:space:]]+[0-9]+/versionCode 5/g' android/app/build.gradle
+          sed -i -E 's/versionName[[:space:]]+"[^"]+"/versionName "1.0.4"/g' android/app/build.gradle
           echo "--- AFTER ---"
           grep -rnE "minSdk|compileSdk|targetSdk|versionCode|versionName" android/app/build.gradle android/variables.gradle || true
 
