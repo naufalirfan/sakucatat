@@ -77,58 +77,74 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug --stacktrace
 
-      - name: Inject signing config into build.gradle
+      - name: Decode release keystore
         if: steps.check_secrets.outputs.has_signing == 'true'
         env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-          GRADLE_FILE: android/app/build.gradle
         run: |
-          if [ ! -f "$GRADLE_FILE" ]; then
-            echo "build.gradle tidak ditemukan"
-            exit 1
-          fi
-          python3 << 'PYEOF'
-          import os, re
+          echo "$KEYSTORE_BASE64" | base64 -d > android/app/sakucatat-release.keystore
+          # Tulis keystore.properties yang akan dibaca build.gradle
+          cat > android/keystore.properties << EOF
+          storeFile=sakucatat-release.keystore
+          storePassword=${KEYSTORE_PASSWORD}
+          keyAlias=${KEY_ALIAS}
+          keyPassword=${KEY_PASSWORD}
+          EOF
+          echo "Keystore decoded and properties written"
 
-          gradle_file = os.environ.get('GRADLE_FILE', 'android/app/build.gradle')
-          keystore_password = os.environ.get('KEYSTORE_PASSWORD', '')
-          key_alias = os.environ.get('KEY_ALIAS', '')
-          key_password = os.environ.get('KEY_PASSWORD', '')
+      - name: Inject signing config into build.gradle
+        if: steps.check_secrets.outputs.has_signing == 'true'
+        run: |
+          GRADLE_FILE="android/app/build.gradle"
+          # Tambahkan pembacaan keystore.properties dan signingConfigs di awal android { block
+          python3 - << 'PYEOF'
+          import re
 
+          gradle_file = "android/app/build.gradle"
           with open(gradle_file, 'r') as f:
               content = f.read()
 
-          signing_block = """
-          signingConfigs {
-              release {
-                  storeFile file('sakucatat-release.keystore')
-                  storePassword "%s"
-                  keyAlias "%s"
-                  keyPassword "%s"
-              }
+          # Tambahkan keystore.properties reader di atas android {
+          props_reader = """
+          def keystorePropertiesFile = rootProject.file("keystore.properties")
+          def keystoreProperties = new Properties()
+          if (keystorePropertiesFile.exists()) {
+              keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
           }
-          """ % (keystore_password, key_alias, key_password)
+          """
+          if 'keystorePropertiesFile' not in content:
+              content = props_reader + content
 
+          # Tambahkan signingConfigs block di dalam android { sebelum buildTypes {
+          signing_block = """
+              signingConfigs {
+                  release {
+                      storeFile file(keystoreProperties['storeFile'])
+                      storePassword keystoreProperties['storePassword']
+                      keyAlias keystoreProperties['keyAlias']
+                      keyPassword keystoreProperties['keyPassword']
+                  }
+              }
+          """
           if 'signingConfigs' not in content:
-              content = content.replace('buildTypes {', signing_block + '\nbuildTypes {')
+              content = content.replace('    buildTypes {', signing_block + '    buildTypes {')
 
+          # Tambahkan signingConfig di dalam release buildType
           if 'signingConfig signingConfigs.release' not in content:
-              content = re.sub(r'(release \{)', r'\1\n            signingConfig signingConfigs.release', content, count=1)
+              content = re.sub(
+                  r'(release \{)',
+                  r'\1\n            signingConfig signingConfigs.release',
+                  content, count=1
+              )
 
           with open(gradle_file, 'w') as f:
               f.write(content)
 
           print('Signing config injected successfully')
           PYEOF
-
-      - name: Decode release keystore
-        if: steps.check_secrets.outputs.has_signing == 'true'
-        env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-        run: |
-          echo "$KEYSTORE_BASE64" | base64 -d > android/app/sakucatat-release.keystore
 
       - name: Build Release APK & AAB
         if: steps.check_secrets.outputs.has_signing == 'true'
