@@ -53,6 +53,10 @@ jobs:
           fi
           npx cap sync android
 
+      - name: Bump minSdkVersion to 24 for Google Play
+        run: |
+          sed -i 's/minSdkVersion = 22/minSdkVersion = 24/g' android/variables.gradle
+
       - name: Configure Gradle Maven Central mirror
         run: |
           mkdir -p ~/.gradle/init.d
