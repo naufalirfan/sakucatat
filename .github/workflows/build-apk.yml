@@ -133,26 +133,20 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="v$(date +'%Y%m%d-%H%M%S')"
-          # Ambil release APK jika ada, fallback ke debug
           APK_PATH=$(find android/app/build/outputs/apk/release -name "*.apk" 2>/dev/null | head -1)
           if [ -z "$APK_PATH" ]; then
             APK_PATH=$(find android/app/build/outputs/apk/debug -name "*.apk" 2>/dev/null | head -1)
-            LABEL="(debug)"
+            LABEL="debug"
           else
-            LABEL="(release)"
+            LABEL="release"
           fi
           if [ -z "$APK_PATH" ]; then
             echo "Tidak ada APK ditemukan, skip release"
             exit 0
           fi
+          printf 'Build otomatis dari GitHub Actions.\n\nBuild: %s UTC\nType: %s\n' \
+            "$(date -u +'%Y-%m-%d %H:%M')" "$LABEL" > release_notes.txt
           gh release create "$TAG" "$APK_PATH" \
-            --title "SakuCatat $TAG $LABEL" \
-            --notes "Build otomatis dari GitHub Actions.
-
-**Cara pasang:**
-1. Download file APK di bawah
-2. Buka di HP Android (izinkan instalasi dari sumber tidak dikenal)
-3. Selesai
-
-Build: $(date -u +'%Y-%m-%d %H:%M UTC')" \
+            --title "SakuCatat $TAG ($LABEL)" \
+            --notes-file release_notes.txt \
             --prerelease || true
