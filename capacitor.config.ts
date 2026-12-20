@@ -1,7 +1,7 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
-  appId: 'com.sakucatat.app',
+  appId: 'com.naufalirfan.sakucatat',
   appName: 'Catatan Keuangan - SakuCatat',
   webDir: 'www',
   backgroundColor: '#059669',
