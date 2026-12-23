@@ -8,6 +8,7 @@ on:
       - 'capacitor.config.ts'
       - 'package.json'
       - 'package-lock.json'
+      - 'play-store-assets/fixed/icon-512-new.png'
       - '.github/workflows/build-apk.yml'
   workflow_dispatch:
 
@@ -65,11 +66,138 @@ jobs:
           sed -i -E 's/targetSdkVersion[[:space:]]*=[[:space:]]*[0-9]+/targetSdkVersion = 36/g' android/variables.gradle 2>/dev/null || true
           # Also override defaultConfig minSdkVersion directly in android/app/build.gradle
           sed -i -E 's/minSdk[[:space:]]+[0-9]+/minSdk 24/g' android/app/build.gradle 2>/dev/null || true
-          # Bump versionCode to 5 and versionName to 1.0.4
-          sed -i -E 's/versionCode[[:space:]]+[0-9]+/versionCode 5/g' android/app/build.gradle
-          sed -i -E 's/versionName[[:space:]]+"[^"]+"/versionName "1.0.4"/g' android/app/build.gradle
+          # Bump versionCode to 6 and versionName to 1.0.5
+          sed -i -E 's/versionCode[[:space:]]+[0-9]+/versionCode 6/g' android/app/build.gradle
+          sed -i -E 's/versionName[[:space:]]+"[^"]+"/versionName "1.0.5"/g' android/app/build.gradle
           echo "--- AFTER ---"
           grep -rnE "minSdk|compileSdk|targetSdk|versionCode|versionName" android/app/build.gradle android/variables.gradle || true
+
+      - name: Generate Android App Icons
+        run: |
+          python3 -m pip install --quiet Pillow
+          python3 - << 'PYEOF'
+          import os
+          from PIL import Image, ImageDraw
+
+          src = "play-store-assets/fixed/icon-512-new.png"
+          res_dir = "android/app/src/main/res"
+          bg_color = (236, 253, 245, 255)  # #ECFDF5
+          img = Image.open(src).convert("RGBA")
+
+          legacy_sizes = {
+              "mipmap-mdpi": 48,
+              "mipmap-hdpi": 72,
+              "mipmap-xhdpi": 96,
+              "mipmap-xxhdpi": 144,
+              "mipmap-xxxhdpi": 192,
+          }
+          fg_sizes = {
+              "mipmap-mdpi": 108,
+              "mipmap-hdpi": 162,
+              "mipmap-xhdpi": 216,
+              "mipmap-xxhdpi": 324,
+              "mipmap-xxxhdpi": 432,
+          }
+
+          for folder, sz in legacy_sizes.items():
+              out_dir = os.path.join(res_dir, folder)
+              os.makedirs(out_dir, exist_ok=True)
+              resized = img.resize((sz, sz), Image.LANCZOS)
+              resized.save(os.path.join(out_dir, "ic_launcher.png"))
+
+              # Round icon
+              mask = Image.new("L", (sz, sz), 0)
+              ImageDraw.Draw(mask).ellipse((0, 0, sz - 1, sz - 1), fill=255)
+              round_img = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
+              round_img.paste(resized, (0, 0), mask)
+              round_img.save(os.path.join(out_dir, "ic_launcher_round.png"))
+
+          for folder, sz in fg_sizes.items():
+              out_dir = os.path.join(res_dir, folder)
+              os.makedirs(out_dir, exist_ok=True)
+              canvas = Image.new("RGBA", (sz, sz), bg_color)
+              # Adaptive icon safe zone is ~66% (72/108); use 72% so full SakuCatat logo fits cleanly without clipping
+              inner = int(round(sz * 0.72))
+              offset = (sz - inner) // 2
+              fg_art = img.resize((inner, inner), Image.LANCZOS)
+              canvas.paste(fg_art, (offset, offset), fg_art)
+              canvas.save(os.path.join(out_dir, "ic_launcher_foreground.png"))
+
+          # Remove default Capacitor vector foreground if present so PNG foreground is used
+          for vec in [
+              os.path.join(res_dir, "drawable-v24", "ic_launcher_foreground.xml"),
+              os.path.join(res_dir, "drawable", "ic_launcher_foreground.xml"),
+          ]:
+              if os.path.exists(vec):
+                  os.remove(vec)
+
+          # Set adaptive icon background color to #ECFDF5
+          values_dir = os.path.join(res_dir, "values")
+          os.makedirs(values_dir, exist_ok=True)
+          with open(os.path.join(values_dir, "ic_launcher_background.xml"), "w", encoding="utf-8") as f:
+              f.write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#ECFDF5</color>\n</resources>\n')
+
+          anydpi_dir = os.path.join(res_dir, "mipmap-anydpi-v26")
+          os.makedirs(anydpi_dir, exist_ok=True)
+          adaptive_xml = (
+              '<?xml version="1.0" encoding="utf-8"?>\n'
+              '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n'
+              '    <background android:drawable="@color/ic_launcher_background"/>\n'
+              '    <foreground android:drawable="@mipmap/ic_launcher_foreground"/>\n'
+              '</adaptive-icon>\n'
+          )
+          for name in ["ic_launcher.xml", "ic_launcher_round.xml"]:
+              with open(os.path.join(anydpi_dir, name), "w", encoding="utf-8") as f:
+                  f.write(adaptive_xml)
+          print("Android launcher icons generated successfully.")
+          PYEOF
+
+      - name: Fix Android 15/16 Edge-to-Edge System Bar Insets
+        run: |
+          MAIN_ACT=$(find android/app/src/main/java -name "MainActivity.java" | head -1)
+          echo "Patching $MAIN_ACT"
+          PKG_LINE=$(head -1 "$MAIN_ACT")
+          cat > "$MAIN_ACT" << EOF
+          $PKG_LINE
+
+          import android.graphics.Color;
+          import android.os.Bundle;
+          import android.view.View;
+          import android.view.Window;
+          import androidx.core.graphics.Insets;
+          import androidx.core.view.ViewCompat;
+          import androidx.core.view.WindowCompat;
+          import androidx.core.view.WindowInsetsCompat;
+          import androidx.core.view.WindowInsetsControllerCompat;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  Window window = getWindow();
+                  window.setStatusBarColor(Color.parseColor("#059669"));
+                  window.setNavigationBarColor(Color.parseColor("#0F172A"));
+                  WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, window.getDecorView());
+                  if (controller != null) {
+                      controller.setAppearanceLightStatusBars(false);
+                      controller.setAppearanceLightNavigationBars(false);
+                  }
+                  View content = findViewById(android.R.id.content);
+                  content.setBackgroundColor(Color.parseColor("#059669"));
+                  ViewCompat.setOnApplyWindowInsetsListener(content, (view, windowInsets) -> {
+                      Insets bars = windowInsets.getInsets(
+                          WindowInsetsCompat.Type.systemBars()
+                              | WindowInsetsCompat.Type.displayCutout()
+                              | WindowInsetsCompat.Type.ime()
+                      );
+                      view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+                      return WindowInsetsCompat.CONSUMED;
+                  });
+              }
+          }
+          EOF
+          cat "$MAIN_ACT"
 
       - name: Configure Gradle Maven Central mirror
         run: |
